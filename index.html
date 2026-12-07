@@ -463,45 +463,60 @@ function remeshChunk(ch) {
         const tiles = BLOCK_TILES[id];
 
         for (let f = 0; f < 6; f++) {
-          const F = FACES[f];
-          const nx = x + F.dir[0], ny = y + F.dir[1], nz = z + F.dir[2];
+  const F = FACES[f];
+  const nx = x + F.dir[0], ny = y + F.dir[1], nz = z + F.dir[2];
 
-          // vicino: array locale se possibile, altrimenti lookup globale
-          let nid;
-          if (nx >= 0 && nx < 16 && nz >= 0 && nz < 16 && ny >= 0 && ny < CY) {
-            nid = blocks[(ny * 16 + nz) * 16 + nx];
-          } else {
-            nid = getBlock(cxw + nx, ny, czw + nz);
-          }
-          if (nid === id) continue;
-          if (isOpaque(nid)) continue;
+  // vicino: array locale se possibile, altrimenti lookup globale
+  let nid;
+  if (nx >= 0 && nx < 16 && nz >= 0 && nz < 16 && ny >= 0 && ny < CY) {
+    nid = blocks[(ny * 16 + nz) * 16 + nx];
+  } else {
+    nid = getBlock(cxw + nx, ny, czw + nz);
+  }
+  if (nid === id) continue;
+  if (isOpaque(nid)) continue;
 
-          const uv = UV_CACHE[tiles[f]];
-          const uw = uv[2] - uv[0], vw = uv[3] - uv[1];
+  const uv = UV_CACHE[tiles[f]];
+  const uw = uv[2] - uv[0], vw = uv[3] - uv[1];
 
-          for (let i = 0; i < 4; i++) {
-            const V = F.verts[i];
+  // 1) Calcola i 4 angoli del quad con il loro AO
+  const corners = [];
+  for (let i = 0; i < 4; i++) {
+    const V = F.verts[i];
+    const si = (i === 1 || i === 2) ? 1 : -1;
+    const sj = (i >= 2) ? 1 : -1;
+    const ax = cxw + nx, ay = ny, az = czw + nz;
 
-            // ambient occlusion
-            const si = (i === 1 || i === 2) ? 1 : -1;
-            const sj = (i >= 2) ? 1 : -1;
-            const ax = cxw + nx, ay = ny, az = czw + nz;
-            const s1 = isOpaque(getBlock(ax + F.t1[0]*si, ay + F.t1[1]*si, az + F.t1[2]*si)) ? 1 : 0;
-            const s2 = isOpaque(getBlock(ax + F.t2[0]*sj, ay + F.t2[1]*sj, az + F.t2[2]*sj)) ? 1 : 0;
-            const sc = isOpaque(getBlock(ax + F.t1[0]*si + F.t2[0]*sj,
-                                         ay + F.t1[1]*si + F.t2[1]*sj,
-                                         az + F.t1[2]*si + F.t2[2]*sj)) ? 1 : 0;
-            const ao = (s1 && s2) ? 0 : 3 - (s1 + s2 + sc);
-            const shade = F.shade * AO_LUT[ao];
+    const s1 = isOpaque(getBlock(ax + F.t1[0]*si, ay + F.t1[1]*si, az + F.t1[2]*si)) ? 1 : 0;
+    const s2 = isOpaque(getBlock(ax + F.t2[0]*sj, ay + F.t2[1]*sj, az + F.t2[2]*sj)) ? 1 : 0;
+    const sc = isOpaque(getBlock(ax + F.t1[0]*si + F.t2[0]*sj,
+                                 ay + F.t1[1]*si + F.t2[1]*sj,
+                                 az + F.t1[2]*si + F.t2[2]*sj)) ? 1 : 0;
 
-            out.push(
-              cxw + x + V[0], y + V[1], czw + z + V[2],
-              uv[0] + UV_QUAD[i][0] * uw,
-              uv[1] + UV_QUAD[i][1] * vw,
-              shade
-            );
-          }
-        }
+    const ao = (s1 && s2) ? 0 : 3 - (s1 + s2 + sc);
+    corners.push({
+      x: cxw + x + V[0],
+      y: y + V[1],
+      z: czw + z + V[2],
+      u: uv[0] + UV_QUAD[i][0] * uw,
+      v: uv[1] + UV_QUAD[i][1] * vw,
+      s: F.shade * AO_LUT[ao],
+    });
+  }
+
+  // 2) Scegli la diagonale che minimizza l'artefatto AO
+  //    (confronta la somma degli angoli opposti)
+  const flip = (corners[0].s + corners[2].s) > (corners[1].s + corners[3].s);
+  const order = flip
+    ? [0, 1, 3,  1, 2, 3]   // diagonale 1–3
+    : [0, 1, 2,  0, 2, 3];  // diagonale 0–2 (default)
+
+  // 3) Emetti 6 vertici = 2 triangoli CCW, coerenti con la normale
+  for (const idx of order) {
+    const c = corners[idx];
+    out.push(c.x, c.y, c.z, c.u, c.v, c.s);
+  }
+}
       }
     }
   }
